@@ -1,20 +1,10 @@
-General Updates:
-* Faster firmware startup
-* Improved boot-logo continuity and HiDPI scaling
-* Improved USB-C charger detection and power-source selection, including startup with a low or discharged battery
-* Improved the balance between system performance and battery charging when using Charging Priority
+Bug Fixes / Enhancements
 
-Security Updates:
-* Added the Authorised SMM Service to protect variable storage
-* Updated the Secure Boot revocation database
-* Improved protection of platform reset and TPM measurements on supported systems
-
-Bug Fixes / Enhancements:
-* Improved preservation and migration of existing firmware settings
-* Improved firmware setup responsiveness
-* Improved keyboard release handling to prevent repeated or missed keystrokes
-* Improved recovery from embedded-controller and power-delivery initialization failures
-* Improved SSD and wireless initialization during startup and resume
-* Improved USB device recovery after reset
-* Avoided unnecessary OPAL discovery
-* Fixed cold reset behaviour
+* [StarFighter Mk II] Fixed S3 resume with TCG Opal-encrypted SSDs.
+* [StarFighter Mk II] Fixed headphone audio when the operating system controls the speaker amplifier.
+* [StarBook Horizon] Improved charger selection for the rear USB-C port.
+* [StarLite Mk III and Mk IV] Improved analog audio support on Linux.
+* [StarLite Mk III and Mk IV] Fixed the missing Modern Standby option in firmware setup.
+* [StarLite Mk IV] Fixed an issue that could prevent the laptop from shutting down.
+* [StarLite Mk V] Fixed a switch to battery power while plugged in at the configured charge limit.
+* [StarLite Mk V] Improved battery detection after waking from sleep.

@@ -373,6 +373,11 @@ init_power_state()
 	fi
 }
 
+battery_detection_failed()
+{
+	[[ "$RAW_SKU" == "B6-I" && "$SKU" == "B6-I" ]] && (( HAS_BATTERY == 0 ))
+}
+
 power_checks_required()
 {
 	local key
@@ -992,6 +997,9 @@ add_prerequisite_tasks()
 				add_task prereq-ac "Charger connected"
 			fi
 			add_task prereq-battery "Battery at least 30%"
+		elif battery_detection_failed; then
+			add_task prereq-ac "Charger connected" skipped "battery status unavailable"
+			add_task prereq-battery "Battery at least 30%"
 		else
 			add_task prereq-ac "Charger connected" not-applicable "no battery detected"
 			add_task prereq-battery "Battery at least 30%" not-applicable "no battery detected"
@@ -1123,6 +1131,11 @@ check_flashrom_task()
 
 run_prerequisite_checks()
 {
+	if battery_detection_failed && power_checks_required; then
+		set_task prereq-battery failed "battery status unavailable"
+		return 1
+	fi
+
 	if power_checks_required && (( HAS_BATTERY == 1 )); then
 		if (( IGNORE_AC == 0 )); then
 			check_charger_task || return 1

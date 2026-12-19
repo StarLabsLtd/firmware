@@ -40,6 +40,35 @@ $(ROMS_DIR):
 
 COREBOOT_DIR ?= "../coreboot"
 
+# Keep the release tree and shared coreboot build locked across both copies
+# and staging. Only the boards in build-coreboot-release.sh participate.
+release_models := adl_horizon lite_adl lite_glkr lite_glk starfighter_mtl starfighter_rpl \
+	starbook_mtl starbook_adl_n starbook_rpl starbook_rpl_u starbook_cezanne \
+	starbook_adl starbook_tgl labtop_cml labtop_kbl byte_twl byte_adl byte_cezanne
+
+ifeq ($(words $(model)),1)
+ifneq ($(filter $(release_models),$(model)),)
+release_goals := $(filter release cab push_to_git $(PAYLOAD) $(ROM) $(CAB) \
+	$(METAINFO) $(RELEASE_NOTES),$(MAKECMDGOALS))
+endif
+endif
+
+ifneq ($(release_goals),)
+.PHONY: $(release_goals) lock_release
+$(release_goals): lock_release
+
+lock_release:
+	@set -e; \
+	src="$(subst ",,$(COREBOOT_DIR))"; \
+	[[ ! "$$src" -ef . ]] || src=; \
+	for dir in . "$$src"; do \
+		[[ -d "$$dir" ]] || continue; \
+		exec {fd}<"$$dir"; \
+		flock -n "$$fd" || { echo "ERROR: cannot lock $$dir for release"; exit 1; }; \
+	done; \
+	exec $(MAKE) --no-print-directory release_goals= $(release_goals)
+else
+
 $(PAYLOAD):						| $(OUTPUT_DIR)
 	@set -e; if [[ -n "$(binary)" ]]; then \
 		if [[ ! -f "$(binary)" ]]; then \
@@ -174,6 +203,8 @@ release: push_to_git
 endif
 
 cab: 						$(CAB)
+
+endif
 
 help:
 	printf "Star Labs Firmware\n\n"

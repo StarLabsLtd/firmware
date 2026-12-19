@@ -68,6 +68,7 @@ LEXAR_PRESENT=0
 PENDING_UPDATES=0
 SUDO_READY=0
 FLASHROM_PROBE_OUTPUT=""
+BIOS_ADVISORY=""
 ALLOW_UNTESTED_COREBOOT=0
 REINSTALL=0
 COREBOOT_SWITCH=0
@@ -205,6 +206,9 @@ render_tasks()
 	printf "System: %s%s%s\n" "$BOLD" "$RAW_SKU" "$RESET"
 	if [[ -n "$BIOS_VERSION" ]]; then
 		printf "BIOS:   %s\n" "$BIOS_VERSION"
+	fi
+	if (( USE_TTY )) && [[ -n "$BIOS_ADVISORY" ]]; then
+		printf "\n%s\n" "$BIOS_ADVISORY"
 	fi
 	printf "\n"
 
@@ -434,7 +438,9 @@ ensure_note()
 		return 0
 	fi
 
-	download_to "$relpath" "$path"
+	if ! download_to "$relpath" "$path" && [[ "${2:-}" == "--strict" ]]; then
+		return 1
+	fi
 	printf "%s\n" "$path"
 }
 
@@ -952,7 +958,7 @@ discover_updates()
 
 show_release_notes()
 {
-	local key relpath note shown=0
+	local key relpath note shown=0 bios_text=""
 
 	for key in "${TASK_KEYS[@]}"; do
 		if ! task_is_wanted "$key"; then
@@ -961,8 +967,23 @@ show_release_notes()
 
 		relpath="$(note_relpath_for_task "$key" || true)"
 		[[ -n "$relpath" ]] || continue
-		note="$(ensure_note "$relpath" 2>/dev/null || true)"
-		[[ -n "$note" && -r "$note" ]] || continue
+		if [[ "$key" == coreboot ]] && (( COREBOOT_SWITCH == 0 )) &&
+		   ALLOW_UNTESTED_COREBOOT=0 coreboot_allowed_sku; then
+			if ! note="$(ensure_note "$relpath" --strict 2>/dev/null)" ||
+			   [[ ! -f "$note" ]] || ! grep '[^[:space:]]' "$note" >/dev/null 2>&1; then
+				BIOS_ADVISORY="BIOS release notes unavailable for ${COREBOOT_TARGET_VERSION}."
+				printf "\n%s\n" "$BIOS_ADVISORY"
+				continue
+			fi
+			if (( USE_TTY )); then
+				bios_text="$(sed 's/^/  /' "$note")"
+				printf -v BIOS_ADVISORY "BIOS release notes for %s\n%s" \
+					"$COREBOOT_TARGET_VERSION" "$bios_text"
+			fi
+		else
+			note="$(ensure_note "$relpath" 2>/dev/null || true)"
+			[[ -n "$note" && -r "$note" ]] || continue
+		fi
 
 		if (( shown == 0 )); then
 			printf "\n%sRelease Notes%s\n" "$BOLD" "$RESET"
@@ -974,7 +995,11 @@ show_release_notes()
 			printf " %s(%s)%s" "$BLUE" "${TASK_DETAIL[$key]}" "$RESET"
 		fi
 		printf "\n"
-		sed 's/^/  /' "$note"
+		if [[ "$key" == coreboot && -n "$bios_text" ]]; then
+			printf "%s\n" "$bios_text"
+		else
+			sed 's/^/  /' "$note"
+		fi
 	done
 }
 

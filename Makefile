@@ -171,6 +171,20 @@ release: 					$(PAYLOAD) $(METAINFO) $(RELEASE_NOTES) $(ROM)
 
 ifeq ($(PUSH),1)
 release: push_to_git
+
+# Wait for the release files before staging boards in the wrapper's build loop.
+ifneq ($(filter release,$(MAKECMDGOALS)),)
+ifeq ($(words _$(model)/$(sku)_),1)
+ifneq ($(filter adl_horizon/HZ lite_adl/I5 lite_glkr/I4 lite_glk/I3 \
+                starfighter_mtl/F2 starfighter_rpl/F1 starbook_mtl/B7-U \
+                starbook_adl_n/B7-N starbook_rpl/B62-I starbook_rpl_u/B8 \
+                starbook_cezanne/B6-A starbook_adl/B6-I starbook_tgl/B5 \
+                labtop_cml/L4 labtop_kbl/L3 byte_twl/Y3 byte_adl/Y2 \
+                byte_cezanne/Y1,$(model)/$(sku)),)
+push_to_git: $(PAYLOAD) $(METAINFO) $(RELEASE_NOTES) $(ROM)
+endif
+endif
+endif
 endif
 
 cab: 						$(CAB)

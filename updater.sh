@@ -1554,8 +1554,14 @@ update_ssd()
 	fi
 }
 
+mirror_tool_ready()
+{
+	[[ -f "$1" && -s "$1" && -x "$1" ]]
+}
+
 update_coreboot()
 {
+	local mirror_tool="${1:-}"
 	local tool reset_tool fw flashrom_log relpath
 	local -a flashrom_flags=()
 
@@ -1591,6 +1597,10 @@ update_coreboot()
 		printf "After shutdown, disconnect the charger and wait about 12 seconds until the LEDs flicker before powering back on.\n"
 	fi
 	set_task coreboot updating "$BIOS_VERSION"
+	if [[ -n "$mirror_tool" ]] && ! mirror_tool_ready "$mirror_tool"; then
+		set_task coreboot failed "ectool unavailable"
+		return 0
+	fi
 	if sudo "$tool" -p internal -w "$fw" "${flashrom_flags[@]}" >"$flashrom_log" 2>&1; then
 		set_task coreboot "done"
 		if task_is_wanted mirror-flag; then
@@ -1612,14 +1622,19 @@ update_coreboot()
 
 update_mirror_flag()
 {
-	local tool
+	local tool="${1:-}"
 
 	set_task mirror-flag checking
 	if task_is_wanted coreboot && [[ "${TASK_STATUS[coreboot]}" != "done" ]]; then
 		set_task mirror-flag skipped "firmware update did not complete"
 		return 1
 	fi
-	tool="$(ensure_binary ectool)"
+	if [[ -z "$tool" ]]; then
+		tool="$(ensure_binary ectool)"
+	elif ! mirror_tool_ready "$tool"; then
+		set_task mirror-flag failed "ectool unavailable"
+		return 1
+	fi
 	set_task mirror-flag updating
 	if sudo "$tool" -w 05 -z aa; then
 		set_task mirror-flag done
@@ -1715,6 +1730,8 @@ build_task_list()
 
 main()
 {
+	local mirror_tool=""
+
 	parse_args "$@"
 	init_power_state
 	prepare_optional_devices
@@ -1759,6 +1776,18 @@ main()
 
 	run_prerequisite_checks || exit 1
 
+	if [[ "$SKU" == "B6-A" && -n "$BIOS_VENDOR" && -n "$BIOS_VERSION" ]] &&
+		task_is_wanted coreboot && task_is_wanted mirror-flag; then
+		mirror_tool="${WORKING_DIR}/ectool"
+		if ! download_to "binaries/ectool" "$mirror_tool" ||
+			[[ ! -f "$mirror_tool" || ! -s "$mirror_tool" ]] ||
+			! chmod +x "$mirror_tool" || [[ ! -x "$mirror_tool" ]]; then
+			set_task coreboot failed "ectool unavailable"
+			set_task mirror-flag skipped "firmware update did not complete"
+			return 1
+		fi
+	fi
+
 	for key in "${TASK_KEYS[@]}"; do
 		if ! task_is_wanted "$key"; then
 			continue
@@ -1769,8 +1798,8 @@ main()
 		trackpad) update_trackpad ;;
 		camera) update_camera ;;
 		ssd) update_ssd ;;
-		coreboot) update_coreboot ;;
-		mirror-flag) update_mirror_flag ;;
+		coreboot) update_coreboot "$mirror_tool" ;;
+		mirror-flag) update_mirror_flag "$mirror_tool" ;;
 		esac
 	done
 

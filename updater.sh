@@ -1554,6 +1554,21 @@ update_ssd()
 	fi
 }
 
+ordinary_mirror_update()
+{
+	local allowed
+
+	task_is_wanted mirror-flag || return 1
+	[[ "$BIOS_VERSION" == *[![:space:]]* ]] || return 1
+	[[ "$BIOS_VENDOR" == "coreboot" || "$BIOS_VENDOR" == "American Megatrends"* ]] || return 1
+
+	for allowed in "${COREBOOT_ALLOWED_SKUS[@]}"; do
+		[[ "$SKU" == "$allowed" ]] && return 0
+	done
+
+	return 1
+}
+
 update_coreboot()
 {
 	local tool reset_tool fw flashrom_log relpath
@@ -1563,7 +1578,17 @@ update_coreboot()
 	wait_for_charger
 
 	tool="$(ensure_binary flashrom)"
-	reset_tool="$(ensure_binary reset-cmos)"
+	if ordinary_mirror_update; then
+		reset_tool="${WORKING_DIR}/reset-cmos"
+		if ! download_to "binaries/reset-cmos" "$reset_tool" ||
+		   [[ ! -f "$reset_tool" || ! -s "$reset_tool" ]] ||
+		   ! chmod +x "$reset_tool" || [[ ! -x "$reset_tool" ]]; then
+			set_task coreboot failed "could not prepare reset-cmos"
+			return 0
+		fi
+	else
+		reset_tool="$(ensure_binary reset-cmos)"
+	fi
 	fw="${WORKING_DIR}/${SKU}.bios"
 	relpath="$(coreboot_rom_relpath)"
 	if ! download_to "$relpath" "$fw"; then

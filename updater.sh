@@ -59,6 +59,7 @@ declare -A TASK_DETAIL=()
 declare -A TASK_WANTED=()
 
 STARLITE_KEYBOARD_PRESENT=0
+STARLITE_KEYBOARD=""
 STARFIGHTER_CAMERA_PRESENT=0
 STARFIGHTER_CAMERA_NODE=""
 STARFIGHTER_CAMERA_PID=""
@@ -713,7 +714,15 @@ discover_keyboard()
 		return
 	fi
 
-	current_version="$(find_starlite_keyboard_version || true)"
+	if [[ "$SKU" == I5 ]]; then
+		if ! STARLITE_KEYBOARD="$(find_starlite_keyboard)" || [[ -z "$STARLITE_KEYBOARD" ]]; then
+			set_task keyboard skipped "cannot identify a single keyboard"
+			return
+		fi
+		current_version="${STARLITE_KEYBOARD##*:}"
+	else
+		current_version="$(find_starlite_keyboard_version || true)"
+	fi
 	case "$current_version" in
 	1.08|1.09)
 		if (( REINSTALL == 1 )); then
@@ -1147,9 +1156,46 @@ warn_ignore_ac()
 	printf "The updater will not verify or wait for charger power. Use this only when the charger is connected but AC status is reported incorrectly.\n" >&2
 }
 
+starlite_keyboard_descriptors()
+{
+	lsusb -d 1018:1006 -v 2>/dev/null
+}
+
 find_starlite_keyboard_version()
 {
-	lsusb -d 1018:1006 -v 2>/dev/null | awk '/bcdDevice/ { print $2; exit }'
+	starlite_keyboard_descriptors | awk '/bcdDevice/ { print $2; exit }'
+}
+
+find_starlite_keyboard()
+{
+	# The writer gets no device selector. Count keyboards without a version too.
+	starlite_keyboard_descriptors | awk '
+		$1 == "Bus" && $2 != "Powered" {
+			devices++
+			if ($2 ~ /^[0-9]+$/ && $3 == "Device" && $4 ~ /^[0-9]+:$/ && $5 == "ID" && NF >= 6)
+				address = $2 ":" $4
+		}
+		$1 == "bcdDevice" {
+			versions++
+			if (address != "" && NF == 2 && $2 ~ /^[0-9]+[.][0-9]+$/)
+				version = $2
+		}
+		END {
+			if (devices == 1 && versions == 1 && version != "")
+				print address version
+		}'
+}
+
+check_starlite_keyboard()
+{
+	local keyboard
+
+	[[ "$SKU" == I5 ]] || return 0
+	keyboard="$(find_starlite_keyboard)" || exit $?
+	if [[ "$keyboard" != "$STARLITE_KEYBOARD" ]]; then
+		set_task keyboard failed "keyboard changed or unavailable"
+		return 1
+	fi
 }
 
 has_starlite_keyboard()
@@ -1339,7 +1385,12 @@ update_keyboard()
 		return 0
 	fi
 
-	current_version="$(find_starlite_keyboard_version)"
+	if [[ "$SKU" == I5 ]]; then
+		check_starlite_keyboard || return 0
+		current_version="${STARLITE_KEYBOARD##*:}"
+	else
+		current_version="$(find_starlite_keyboard_version)"
+	fi
 	case "$current_version" in
 	1.08)
 		if (( REINSTALL == 0 )); then
@@ -1373,6 +1424,7 @@ update_keyboard()
 
 	tool="$(ensure_binary kb-usb-flasher)"
 	set_task keyboard updating "$current_version"
+	check_starlite_keyboard || return 0
 	if sudo "$tool" --rom-in "$fw" write -s 0x6000; then
 		set_task keyboard "done"
 	else

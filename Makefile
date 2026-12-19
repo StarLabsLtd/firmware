@@ -87,8 +87,44 @@ $(ROM):						$(PAYLOAD) | $(ROMS_DIR)
 
 # Standard CAB
 METAINFO_DEPS = Makefile make/Makefile.metadata make/Makefile.targets make/Makefile.models
+
+# Keep the new renderer limited to the batch targets in build-coreboot-release.sh.
+override release_models := adl_horizon lite_adl lite_glkr lite_glk starfighter_mtl starfighter_rpl \
+	starbook_mtl starbook_adl_n starbook_rpl starbook_rpl_u starbook_cezanne starbook_adl \
+	starbook_tgl labtop_cml labtop_kbl byte_twl byte_adl byte_cezanne
+override release_fields := name sku hwid coreboot_caps BOARD_DIR OUTPUT_DIR RELEASE_NOTES \
+	METAINFO PAYLOAD CAB ROM RELEASES_README
+override literal_notes :=
+ifeq ("$(model)","$(firstword $(filter $(release_models),$(model)))")
+ifeq ($(strip $(findstring /,$(version)) $(filter . ..,$(version)) \
+	$(filter-out file,$(foreach field,$(release_fields),$(origin $(field))))),)
+ifneq ($(strip $(coreboot_caps)),)
+ifeq ("$(meta_guid_1)","$(coreboot_caps)")
+ifeq ("$(meta_guid_2)","")
+override literal_notes := $(model)
+endif
+endif
+endif
+endif
+endif
+
 $(METAINFO):					$(METAINFO_DEPS) $(RELEASE_NOTES) | $(OUTPUT_DIR)
+ifneq ($(literal_notes),)
+	@set -e; tmp=$$(mktemp "$@.XXXXXX"); trap 'rm -f "$$tmp"' EXIT; \
+	{ printf '$(metadata_start)'; $(call format_meta_notes,); printf '$(metadata_end)'; } > "$$tmp"; \
+	xmllint --nonet --noout "$$tmp"; \
+	if [[ -e "$@" ]]; then chmod --reference="$@" "$$tmp"; else chmod =rw "$$tmp"; fi; \
+	mv "$$tmp" "$@"
+
+# A cached CAB can still contain truncated XML after the loose file is repaired.
+.PHONY: check-metainfo $(CAB)
+check-metainfo: $(METAINFO)
+	xmllint --nonet --noout "$<"
+
+$(CAB) release push_to_git: | check-metainfo
+else
 	printf '$(metadata)' > $@
+endif
 
 $(CAB):						$(METAINFO) $(PAYLOAD) $(RELEASE_NOTES)
 	mkdir -p $(dir $@)
@@ -103,26 +139,28 @@ $(RELEASE_NOTES):				| $(OUTPUT_DIR)
 	  nano $(RELEASE_NOTES); \
 	fi;
 
-meta_release_notes = $(shell if [[ -f "$(RELEASE_NOTES)" ]]; then \
-	awk ' \
+format_meta_notes = awk $(1) ' \
 		function trim(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$$/, "", s); return s } \
 		function xml(s)  { gsub(/&/, "\\&amp;", s); gsub(/</, "\\&lt;", s); gsub(/>/, "\\&gt;", s); return s } \
 		BEGIN { in_ul = 0 } \
 			{ sub(/\r$$/, "", $$0) } \
-		/^[[:space:]]*$$/ { if (in_ul) { printf "        </ul>\\n"; in_ul = 0; } next; } \
+		/^[[:space:]]*$$/ { if (in_ul) { print "        </ul>"; in_ul = 0; } next; } \
 		/^[[:space:]]*\*/ { \
 			line = $$0; sub(/^[[:space:]]*\*[[:space:]]*/, "", line); line = xml(trim(line)); \
-			if (!in_ul) { printf "        <ul>\\n"; in_ul = 1; } \
-			printf "          <li>%s</li>\\n", line; \
+			if (!in_ul) { print "        <ul>"; in_ul = 1; } \
+			print "          <li>" line "</li>"; \
 			next; \
 		} \
 		{ \
-			if (in_ul) { printf "        </ul>\\n"; in_ul = 0; } \
+			if (in_ul) { print "        </ul>"; in_ul = 0; } \
 			line = xml(trim($$0)); \
-			printf "        <p>%s</p>\\n", line; \
+			print "        <p>" line "</p>"; \
 		} \
-		END { if (in_ul) printf "        </ul>\\n"; } \
-	' "$(RELEASE_NOTES)"; \
+		END { if (in_ul) print "        </ul>"; } \
+	' "$(RELEASE_NOTES)"
+
+meta_release_notes = $(shell if [[ -f "$(RELEASE_NOTES)" ]]; then \
+	$(call format_meta_notes,-v ORS='\\n'); \
 fi)
 
 
@@ -142,10 +180,23 @@ link = https://raw.githubusercontent.com/StarLabsLtd/firmware/$(GIT_BRANCH)/$(OU
 
 
 push_to_git:
+ifneq ($(literal_notes),)
+	# Lock the directory because replacing README changes its inode.
+	@set -e; exec 9<.; flock 9; \
+	if ! grep -qE "^[#]+[[:space:]]*\\[$(version)\\]" "$(RELEASES_README)" 2>/dev/null; then \
+		tmp=$$(mktemp "$(RELEASES_README).XXXXXX"); trap 'rm -f "$$tmp"' EXIT; \
+		if [[ -e "$(RELEASES_README)" ]]; then cp -p "$(RELEASES_README)" "$$tmp"; else chmod =rw "$$tmp"; fi; \
+		{ printf "\n#### [%s] %s\n" "$(version)" "$(date)"; \
+		  awk '{ sub(/\r$$/, "", $$0); print ">     " $$0 }' "$(RELEASE_NOTES)"; \
+		  printf "\n"; } >> "$$tmp"; \
+		mv "$$tmp" "$(RELEASES_README)"; \
+	fi
+else
 	if ! grep -qE "^[#]+[[:space:]]*\\[$(version)\\]" "$(RELEASES_README)" 2>/dev/null; then \
 		printf "\n#### [$(version)] $(date)\n" >> "$(RELEASES_README)"; \
 		printf '$(readme_release_notes)\n' >> "$(RELEASES_README)"; \
 	fi
+endif
 	git add $(METAINFO) $(PAYLOAD) $(RELEASE_NOTES) $(ROM) $(RELEASES_README)
 	if git diff --cached --quiet; then \
 		echo "NOTE: No changes to commit"; \

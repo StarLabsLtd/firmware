@@ -34,7 +34,6 @@ else
 	SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 fi
 
-COREBOOT_TARGET_VERSION="26.08"
 REPO="${STARLABS_FIRMWARE_REPO:-https://raw.githubusercontent.com/StarLabsLtd/firmware/refs/heads/main}"
 REPO="${REPO%/}"
 RAW_SKU="$(cat /sys/class/dmi/id/product_sku)"
@@ -47,6 +46,17 @@ F1-A)
 	;;
 *)
 	SKU="$RAW_SKU"
+	;;
+esac
+case "$SKU" in
+B5|B6-I|B62-I|B7-N|B7-U|F1|F2|HZ|I3|I4|I5|L3|L4|Y2|Y3)
+	COREBOOT_TARGET_VERSION="26.11"
+	;;
+B8)
+	COREBOOT_TARGET_VERSION="26.10"
+	;;
+*)
+	COREBOOT_TARGET_VERSION="26.08"
 	;;
 esac
 BIOS_VERSION="$(cat /sys/class/dmi/id/bios_version 2>/dev/null || true)"
@@ -74,6 +84,7 @@ COREBOOT_SWITCH=0
 SET_MIRROR_FLAG=0
 CAMERA_ONLY=0
 IGNORE_AC=0
+IGNORE_LOW_BATTERY=0
 HAS_BATTERY=0
 
 CAMERA_TARGET_VERSION="HYGD-240907-A"
@@ -102,13 +113,14 @@ COREBOOT_ALLOWED_SKUS=(
 usage()
 {
 	cat <<EOF
-Usage: $0 [--camera-only] [--reinstall] [--coreboot-switch] [--ignore-ac] [--set-mirror-flag] [--help]
+Usage: $0 [--camera-only] [--reinstall] [--coreboot-switch] [--ignore-ac] [--ignore-low-battery] [--set-mirror-flag] [--help]
 
   --camera-only                 Only check and update the StarFighter camera.
   --reinstall                   Reinstall firmware even when the target version
                                 already matches the installed version.
   --coreboot-switch             Install the optional AMD StarFighter coreboot beta.
   --ignore-ac                   Skip charger detection when AC status is wrong.
+  --ignore-low-battery          Skip the 30% battery check with AC connected.
   --set-mirror-flag             Set the EC mirror flag and shut the system down.
   --help                        Show this help text.
 EOF
@@ -130,6 +142,9 @@ parse_args()
 		--ignore-ac)
 			IGNORE_AC=1
 			;;
+		--ignore-low-battery)
+			IGNORE_LOW_BATTERY=1
+			;;
 		--camera-only)
 			CAMERA_ONLY=1
 			;;
@@ -148,6 +163,12 @@ parse_args()
 		esac
 		shift
 	done
+
+	if (( IGNORE_AC == 1 )) && (( IGNORE_LOW_BATTERY == 1 )); then
+		printf "%s--ignore-low-battery requires AC detection. Remove --ignore-ac.%s\n" \
+			"$RED" "$RESET" >&2
+		exit 1
+	fi
 
 	if (( CAMERA_ONLY == 1 )) && (( SET_MIRROR_FLAG == 1 )); then
 		printf "%s--camera-only cannot be combined with mirror-flag actions.%s\n" \
@@ -991,7 +1012,12 @@ add_prerequisite_tasks()
 			else
 				add_task prereq-ac "Charger connected"
 			fi
-			add_task prereq-battery "Battery at least 30%"
+			if (( IGNORE_LOW_BATTERY == 1 )); then
+				add_task prereq-battery "Battery at least 30%" skipped \
+					"--ignore-low-battery, keep the charger connected"
+			else
+				add_task prereq-battery "Battery at least 30%"
+			fi
 		else
 			add_task prereq-ac "Charger connected" not-applicable "no battery detected"
 			add_task prereq-battery "Battery at least 30%" not-applicable "no battery detected"
@@ -1127,7 +1153,9 @@ run_prerequisite_checks()
 		if (( IGNORE_AC == 0 )); then
 			check_charger_task || return 1
 		fi
-		check_battery_task || return 1
+		if (( IGNORE_LOW_BATTERY == 0 )); then
+			check_battery_task || return 1
+		fi
 	fi
 
 	if task_is_wanted coreboot; then

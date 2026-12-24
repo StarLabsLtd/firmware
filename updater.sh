@@ -34,7 +34,6 @@ else
 	SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 fi
 
-COREBOOT_TARGET_VERSION="26.08"
 REPO="${STARLABS_FIRMWARE_REPO:-https://raw.githubusercontent.com/StarLabsLtd/firmware/refs/heads/main}"
 REPO="${REPO%/}"
 RAW_SKU="$(cat /sys/class/dmi/id/product_sku)"
@@ -47,6 +46,17 @@ F1-A)
 	;;
 *)
 	SKU="$RAW_SKU"
+	;;
+esac
+case "$SKU" in
+B5|B6-I|B62-I|B7-N|B7-U|F1|F2|HZ|I3|I4|I5|L3|L4|Y2|Y3)
+	COREBOOT_TARGET_VERSION="26.11"
+	;;
+B8)
+	COREBOOT_TARGET_VERSION="26.10"
+	;;
+*)
+	COREBOOT_TARGET_VERSION="26.08"
 	;;
 esac
 BIOS_VERSION="$(cat /sys/class/dmi/id/bios_version 2>/dev/null || true)"
